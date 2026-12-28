@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-stayapi",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "n8n node for StayAPI: hotel and vacation-rental search, prices, details and reviews from Booking.com, TripAdvisor, Google, Airbnb and more",
   "license": "MIT",
   "homepage": "https://github.com/stayapi/n8n-nodes-stayapi#readme",
@@ -16,7 +16,7 @@
   ],
   "author": {
     "name": "StayAPI",
-    "email": "support@stayapi.com"
+    "email": "info@stayapi.com"
   },
   "repository": {
     "type": "git",
