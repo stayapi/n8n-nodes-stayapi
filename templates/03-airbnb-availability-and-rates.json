@@ -1,0 +1,438 @@
+{
+  "name": "Track daily Airbnb availability and nightly rates in Google Sheets with StayAPI",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "id": "69f4ce52-4a49-5626-93ad-b01ba101b7a9",
+      "name": "Every day at 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "3be3a9f1-498c-562b-9105-5f484fdabb2d",
+      "name": "Run manually",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "178656df-dc3d-503b-9618-62c366e52b60",
+              "name": "listing_ids",
+              "value": "YOUR_AIRBNB_LISTING_ID",
+              "type": "string"
+            },
+            {
+              "id": "0a7c3366-af35-56a0-ad79-ff37108f9774",
+              "name": "check_in",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "bc262ae1-70a8-5d47-8f43-a9f7b9be71bb",
+              "name": "check_out",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "1dd6b47d-9741-5bdc-bf8d-99c39c4416b8",
+              "name": "days_ahead",
+              "value": 30,
+              "type": "number"
+            },
+            {
+              "id": "c4ca9573-1d44-5511-b050-3f8da5dc92df",
+              "name": "nights",
+              "value": 3,
+              "type": "number"
+            },
+            {
+              "id": "4c2d30d6-63e4-5ff5-a06e-7a8e07c62d1b",
+              "name": "adults",
+              "value": 2,
+              "type": "number"
+            },
+            {
+              "id": "9af06576-4d7f-559e-9fe8-9d587999d097",
+              "name": "currency",
+              "value": "EUR",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "df7a292c-4870-5a5d-b724-516bd27e4d0a",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const cfg = $('Settings').first().json;\nconst DAY = 86400000;\nconst now = new Date();\nconst today = now.toISOString().slice(0, 10);\nfunction addDays(date, n) {\n  return new Date(Date.parse(date + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);\n}\nfunction validDate(s) {\n  return /^\\d{4}-\\d{2}-\\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + 'T00:00:00Z')) && addDays(s, 0) === s;\n}\nfunction ids(value, exact) {\n  const list = [...new Set(String(value || '').split(',').map(s => s.trim()).filter(Boolean))];\n  if (!list.length || list.some(s => !/^\\d+$/.test(s))) throw new Error('Enter numeric IDs separated by commas in Settings.');\n  if (exact && list.length !== exact) throw new Error('Enter exactly ' + exact + ' different IDs in Settings.');\n  if (list.length > 10) throw new Error('Enter no more than 10 IDs in Settings.');\n  return list;\n}\nfunction integer(name, min, max) {\n  const n = Number(cfg[name]);\n  if (!Number.isInteger(n) || n < min || n > max) throw new Error(name + ' must be a whole number from ' + min + ' to ' + max + '.');\n  return n;\n}\nfunction stay() {\n  const adults = integer('adults', 1, 10);\n  const currency = String(cfg.currency || '').trim().toUpperCase();\n  if (!/^[A-Z]{3}$/.test(currency)) throw new Error('Currency must be a three-letter code such as EUR.');\n  let checkIn = String(cfg.check_in || '').trim();\n  let checkOut = String(cfg.check_out || '').trim();\n  if (checkIn || checkOut) {\n    if (!validDate(checkIn) || !validDate(checkOut) || checkIn < today || checkOut <= checkIn)\n      throw new Error('Enter both a current or future check_in and a later check_out as YYYY-MM-DD, or leave both blank.');\n  } else {\n    checkIn = addDays(today, integer('days_ahead', 1, 180));\n    checkOut = addDays(checkIn, integer('nights', 1, 28));\n  }\n  return { checkIn, checkOut, adults, currency, nights: Math.round((Date.parse(checkOut) - Date.parse(checkIn)) / DAY) };\n}\n\nconst s=stay();\nconst list=ids(cfg.listing_ids);\nconst end=new Date(s.checkOut+'T00:00:00Z');\nconst months=(end.getUTCFullYear()-now.getUTCFullYear())*12+end.getUTCMonth()-now.getUTCMonth()+1;\nif(months>12) throw new Error('The selected stay is beyond the supported 12-month Airbnb calendar.');\nconst out=[];\nfor(const id of list){\n out.push({json:{id,kind:'calendar',url:'https://api.stayapi.com/v1/airbnb/listing/'+id+'/calendar',query:{months},context:s}});\n out.push({json:{id,kind:'pricing',url:'https://api.stayapi.com/v1/airbnb/listing/'+id+'/pricing',query:{check_in:s.checkIn,check_out:s.checkOut,adults:s.adults,currency:s.currency},context:s}});\n}\nreturn out;"
+      },
+      "id": "1e46b652-bcdd-59d3-b7a7-85af870b6e3a",
+      "name": "Prepare requests",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "specifyQuery": "json",
+        "jsonQuery": "={{ JSON.stringify($json.query) }}",
+        "options": {
+          "timeout": 60000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 300
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "66299132-3816-5a37-b04b-28597d401a14",
+      "name": "Get Airbnb calendar and prices",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        0
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const cfg = $('Settings').first().json;\nconst DAY = 86400000;\nconst now = new Date();\nconst today = now.toISOString().slice(0, 10);\nfunction addDays(date, n) {\n  return new Date(Date.parse(date + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);\n}\nfunction validDate(s) {\n  return /^\\d{4}-\\d{2}-\\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + 'T00:00:00Z')) && addDays(s, 0) === s;\n}\nfunction ids(value, exact) {\n  const list = [...new Set(String(value || '').split(',').map(s => s.trim()).filter(Boolean))];\n  if (!list.length || list.some(s => !/^\\d+$/.test(s))) throw new Error('Enter numeric IDs separated by commas in Settings.');\n  if (exact && list.length !== exact) throw new Error('Enter exactly ' + exact + ' different IDs in Settings.');\n  if (list.length > 10) throw new Error('Enter no more than 10 IDs in Settings.');\n  return list;\n}\nfunction integer(name, min, max) {\n  const n = Number(cfg[name]);\n  if (!Number.isInteger(n) || n < min || n > max) throw new Error(name + ' must be a whole number from ' + min + ' to ' + max + '.');\n  return n;\n}\nfunction stay() {\n  const adults = integer('adults', 1, 10);\n  const currency = String(cfg.currency || '').trim().toUpperCase();\n  if (!/^[A-Z]{3}$/.test(currency)) throw new Error('Currency must be a three-letter code such as EUR.');\n  let checkIn = String(cfg.check_in || '').trim();\n  let checkOut = String(cfg.check_out || '').trim();\n  if (checkIn || checkOut) {\n    if (!validDate(checkIn) || !validDate(checkOut) || checkIn < today || checkOut <= checkIn)\n      throw new Error('Enter both a current or future check_in and a later check_out as YYYY-MM-DD, or leave both blank.');\n  } else {\n    checkIn = addDays(today, integer('days_ahead', 1, 180));\n    checkOut = addDays(checkIn, integer('nights', 1, 28));\n  }\n  return { checkIn, checkOut, adults, currency, nights: Math.round((Date.parse(checkOut) - Date.parse(checkIn)) / DAY) };\n}\n\nconst requests = $('Prepare requests').all().map(i => i.json);\nconst responses = $input.all();\nif (requests.length !== responses.length) throw new Error('The number of StayAPI responses does not match the number of requests.');\nfunction responseFor(index) {\n  const item = responses[index] ? responses[index].json : {};\n  // The StayAPI community node returns the response body directly. With On Error set to\n  // Continue, a failed request returns one item {error: \"<StayAPI error title>\"}.\n  if (item && typeof item === 'object' && item.statusCode === undefined) {\n    if (item.error !== undefined && item.success !== true)\n      return { ok: false, error: typeof item.error === 'string' ? item.error : 'StayAPI request failed' };\n    if (item.success !== false && Object.keys(item).length) return { ok: true, body: item };\n    return { ok: false, error: 'Network or request error' };\n  }\n  const status = Number(item.statusCode || 0);\n  let body = item.body;\n  if (typeof body === 'string') {\n    try { body = JSON.parse(body); } catch (e) { body = null; }\n  }\n  if (status >= 200 && status < 300 && body && typeof body === 'object' && body.success !== false)\n    return { ok: true, body };\n  const detail = status ? 'HTTP ' + status : 'Network or request error';\n  return { ok: false, error: detail };\n}\nconst numeric = v => (typeof v === 'number' && Number.isFinite(v)) ? v : null;\nconst round = v => Math.round(v * 100) / 100;\nconst esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n\nconst state=$getWorkflowStaticData('global');\nconst history=state.airbnb || {};\nconst next={};\nconst rows=[];\nfor(let i=0;i<requests.length;i+=2){\n const r=requests[i], s=r.context;\n const cal=responseFor(i), price=responseFor(i+1);\n let days=[];\n if(cal.ok && Array.isArray(cal.body.months)) days=cal.body.months.flatMap(m=>Array.isArray(m.days)?m.days:[]);\n const selected=[];\n for(let n=0;n<s.nights;n++){\n   const d=days.find(x=>x.date===addDays(s.checkIn,n));\n   selected.push(d || null);\n }\n const unavailable=selected.filter(d=>d && d.available===false).length;\n const minNights=selected[0] && numeric(selected[0].min_nights)!==null ? selected[0].min_nights : '';\n const notes=[];\n let availability='Unknown';\n const p=price.ok ? price.body : {};\n if(unavailable>0) availability='Unavailable';\n else if(p.available===false) availability='Unavailable';\n else if(p.available===true) availability='Available';\n else if(selected.length && selected.every(d=>d && d.available===true && d.bookable!==false)) availability='Calendar open';\n if(!cal.ok) notes.push('Calendar: '+cal.error);\n else if(selected.some(d=>!d)) notes.push('Calendar does not cover every night.');\n if(minNights!=='' && s.nights<minNights) notes.push('Selected stay is shorter than the minimum stay.');\n if(!price.ok) notes.push('Pricing: '+price.error);\n if(p.unavailability_reason) notes.push(String(p.unavailability_reason));\n const pricing=p.pricing || {};\n let nightly=availability==='Available' ? numeric(pricing.nightly_rate) : null;\n let total=availability==='Available' ? numeric(pricing.total) : null;\n const currency=pricing.currency || s.currency;\n if(availability==='Available' && currency!==s.currency){\n   notes.push('Unexpected currency; prices omitted.');\n   nightly=null; total=null;\n }\n const key=[r.id,s.currency,s.adults,s.nights,String(cfg.check_in||'rolling'),String(cfg.check_out||'rolling')].join(':');\n let change='';\n const old=history[key];\n if(old) next[key]=old;\n if(nightly!==null){\n   if(old && typeof old.nightly==='number' && old.nightly>0) change=round((nightly-old.nightly)/old.nightly*100);\n   next[key]={nightly,checkIn:s.checkIn,checkOut:s.checkOut};\n }\n rows.push({json:{\n   id:r.id+':'+today+':'+s.checkIn+':'+s.checkOut,\n   checked_on:today,listing_id:r.id,check_in:s.checkIn,check_out:s.checkOut,\n   availability,unavailable_nights:selected.every(d=>d)?unavailable:'',\n   minimum_nights:minNights,nightly_rate:nightly===null?'':nightly,\n   total_price:total===null?'':total,currency:s.currency,\n   price_change_percent:change,notes:notes.join(' ')\n },pairedItem:i});\n}\nstate.airbnb=next;\nif(rows.length && requests.every((r,i)=>!responseFor(i).ok)) throw new Error('All Airbnb requests failed. Check the StayAPI credential and account credits.');\nreturn rows;"
+      },
+      "id": "e7555761-969b-5579-a2a9-e49ce55f0c34",
+      "name": "Prepare availability history",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "resource": "sheet",
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Airbnb rates"
+        },
+        "options": {
+          "cellFormat": "RAW"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "id"
+          ],
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "checked_on",
+              "displayName": "checked_on",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "listing_id",
+              "displayName": "listing_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "check_in",
+              "displayName": "check_in",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "check_out",
+              "displayName": "check_out",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "availability",
+              "displayName": "availability",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "unavailable_nights",
+              "displayName": "unavailable_nights",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "minimum_nights",
+              "displayName": "minimum_nights",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "nightly_rate",
+              "displayName": "nightly_rate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "total_price",
+              "displayName": "total_price",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "currency",
+              "displayName": "currency",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "price_change_percent",
+              "displayName": "price_change_percent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "notes",
+              "displayName": "notes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      },
+      "id": "9de9e62d-394e-5888-947b-03c57a79b6cb",
+      "name": "Save Airbnb history",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1200,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "content": "# Track daily Airbnb availability and nightly rates in Google Sheets with StayAPI\nFor short-term rental hosts and property managers. Every day, this workflow checks the Airbnb listings you choose and saves their availability, minimum stay, nightly rate and total price to Google Sheets using StayAPI.\n\n## Values in Settings\n- `listing_ids`: up to 10 Airbnb listing IDs separated by commas. The ID is the number after `/rooms/` in a listing URL. Keep long IDs as text.\n- `check_in`, `check_out`: fixed dates in YYYY-MM-DD. Leave both blank to use a rolling stay starting `days_ahead` days ahead and lasting `nights` nights.\n- `adults`: number of guests.\n- `currency`: three-letter currency code.\n\n## Google Sheets\nCreate a tab named **Airbnb rates** with these headers:\n`id, checked_on, listing_id, check_in, check_out, availability, unavailable_nights, minimum_nights, nightly_rate, total_price, currency, price_change_percent, notes`\n\nConnect Google Sheets OAuth2 and select your spreadsheet. Format `id` and `listing_id` as plain text before the first run to preserve long listing IDs.\n\n## Usage and limits\nTwo StayAPI requests per listing per run. Rerunning on the same day for the same listing and stay replaces that day's row. An unavailable calendar day does not prove the listing was booked; the host may have blocked it. Price changes compare with the previous successful price, using workflow memory saved by successful production executions. With rolling dates, consecutive checks refer to different stays.\n\n## StayAPI requests\nThis workflow calls the Airbnb listing calendar (`GET /v1/airbnb/listing/{listing_id}/calendar`) and Airbnb listing pricing (`GET /v1/airbnb/listing/{listing_id}/pricing`) endpoints. Version `0.1.2` of the verified StayAPI community node package `n8n-nodes-stayapi` covers Airbnb search, listing details and listing reviews, but not these two endpoints, so the requests use the built-in **HTTP Request** node.\n\n## Setup\n1. Create a **Header Auth** credential in n8n with Name `x-api-key` and your StayAPI key as Value. Get a key at https://stayapi.com/user. Select this credential in the HTTP Request node.\n2. Edit **Settings** and replace the placeholder values.\n3. Connect the destination account and select the destination in the final nodes.\n4. Run manually to check the result, then activate the workflow for scheduled runs.\n\nSchedules and all date calculations use UTC.\n\nStayAPI requests use credits. See https://stayapi.com/docs and https://stayapi.com/pricing.\n",
+        "width": 620,
+        "height": 1000,
+        "color": 4
+      },
+      "id": "09f80bbb-ec65-57c2-af82-bbf0fab1ca7a",
+      "name": "Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -700,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Configure, fetch and deliver\nEdit **Settings** to choose listings. Requests run one at a time through StayAPI. Failed requests are never treated as unavailable listings.",
+        "width": 1500,
+        "height": 300,
+        "color": 7
+      },
+      "id": "8dc98211-3576-5342-9028-7de99f6c421f",
+      "name": "Fetch and process",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -560
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Every day at 08:00": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run manually": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Prepare requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare requests": {
+      "main": [
+        [
+          {
+            "node": "Get Airbnb calendar and prices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Airbnb calendar and prices": {
+      "main": [
+        [
+          {
+            "node": "Prepare availability history",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare availability history": {
+      "main": [
+        [
+          {
+            "node": "Save Airbnb history",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC"
+  }
+}

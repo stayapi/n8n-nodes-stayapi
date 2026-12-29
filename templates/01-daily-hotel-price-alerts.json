@@ -1,0 +1,286 @@
+{
+  "name": "Monitor competitor hotel prices on Booking.com with daily Slack alerts (StayAPI)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "id": "dc7ea75f-8b70-53f8-9263-b3dbfa6c59e6",
+      "name": "Every day at 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "a198f864-cbb2-52d0-9952-0adc1cc466f8",
+      "name": "Run manually",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "85cbaa64-6e52-5583-8aed-0f7498cfe41a",
+              "name": "hotel_ids",
+              "value": "HOTEL_ID_1,HOTEL_ID_2,HOTEL_ID_3,HOTEL_ID_4,HOTEL_ID_5",
+              "type": "string"
+            },
+            {
+              "id": "6de51f7d-f7f3-5e10-b95f-1af18a96031b",
+              "name": "check_in",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "5b01095b-26a5-5ddc-bb64-643d6a8bf5fb",
+              "name": "check_out",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "b170113c-aba7-5fc0-81ae-fc53231000ed",
+              "name": "days_ahead",
+              "value": 30,
+              "type": "number"
+            },
+            {
+              "id": "0d055170-0bd4-5756-aa50-d78d2d43d09e",
+              "name": "nights",
+              "value": 2,
+              "type": "number"
+            },
+            {
+              "id": "2a001b26-4116-5512-ad2c-a5ad4cf83bf4",
+              "name": "adults",
+              "value": 2,
+              "type": "number"
+            },
+            {
+              "id": "b2ad5c0e-6b17-5df1-8602-72403f73f930",
+              "name": "currency",
+              "value": "EUR",
+              "type": "string"
+            },
+            {
+              "id": "d258439d-befc-5f2a-9c8f-7c637e7549ef",
+              "name": "change_percent",
+              "value": 5,
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "0e386378-bb34-5737-b35d-f2ae8096eae9",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const cfg = $('Settings').first().json;\nconst DAY = 86400000;\nconst now = new Date();\nconst today = now.toISOString().slice(0, 10);\nfunction addDays(date, n) {\n  return new Date(Date.parse(date + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);\n}\nfunction validDate(s) {\n  return /^\\d{4}-\\d{2}-\\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + 'T00:00:00Z')) && addDays(s, 0) === s;\n}\nfunction ids(value, exact) {\n  const list = [...new Set(String(value || '').split(',').map(s => s.trim()).filter(Boolean))];\n  if (!list.length || list.some(s => !/^\\d+$/.test(s))) throw new Error('Enter numeric IDs separated by commas in Settings.');\n  if (exact && list.length !== exact) throw new Error('Enter exactly ' + exact + ' different IDs in Settings.');\n  if (list.length > 10) throw new Error('Enter no more than 10 IDs in Settings.');\n  return list;\n}\nfunction integer(name, min, max) {\n  const n = Number(cfg[name]);\n  if (!Number.isInteger(n) || n < min || n > max) throw new Error(name + ' must be a whole number from ' + min + ' to ' + max + '.');\n  return n;\n}\nfunction stay() {\n  const adults = integer('adults', 1, 10);\n  const currency = String(cfg.currency || '').trim().toUpperCase();\n  if (!/^[A-Z]{3}$/.test(currency)) throw new Error('Currency must be a three-letter code such as EUR.');\n  let checkIn = String(cfg.check_in || '').trim();\n  let checkOut = String(cfg.check_out || '').trim();\n  if (checkIn || checkOut) {\n    if (!validDate(checkIn) || !validDate(checkOut) || checkIn < today || checkOut <= checkIn)\n      throw new Error('Enter both a current or future check_in and a later check_out as YYYY-MM-DD, or leave both blank.');\n  } else {\n    checkIn = addDays(today, integer('days_ahead', 1, 180));\n    checkOut = addDays(checkIn, integer('nights', 1, 28));\n  }\n  return { checkIn, checkOut, adults, currency, nights: Math.round((Date.parse(checkOut) - Date.parse(checkIn)) / DAY) };\n}\n\nconst s = stay();\nconst threshold = Number(cfg.change_percent);\nif (!Number.isFinite(threshold) || threshold < 0) throw new Error('change_percent must be zero or greater.');\nreturn ids(cfg.hotel_ids, 5).map(id => ({json:{\n id, source:'booking', url:'https://api.stayapi.com/v1/booking/hotel/prices',\n query:{hotel_id:id,check_in:s.checkIn,check_out:s.checkOut,adults:s.adults,rooms:1,currency:s.currency},\n context:s\n}}));"
+      },
+      "id": "e5de6850-0e8f-5cad-ae11-c8a37c9352b2",
+      "name": "Prepare requests",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "booking",
+        "operation": "getPrices",
+        "hotelId": "={{ $json.id }}",
+        "checkIn": "={{ $json.context.checkIn }}",
+        "checkOut": "={{ $json.context.checkOut }}",
+        "options": {
+          "adults": "={{ $json.context.adults }}",
+          "rooms": 1,
+          "currency": "={{ $json.context.currency }}"
+        }
+      },
+      "id": "7b50707e-16b9-5a60-a9e0-606b4c90e4fa",
+      "name": "Get Booking.com prices",
+      "type": "n8n-nodes-stayapi.stayapi",
+      "typeVersion": 1,
+      "position": [
+        720,
+        0
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const cfg = $('Settings').first().json;\nconst DAY = 86400000;\nconst now = new Date();\nconst today = now.toISOString().slice(0, 10);\nfunction addDays(date, n) {\n  return new Date(Date.parse(date + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);\n}\nfunction validDate(s) {\n  return /^\\d{4}-\\d{2}-\\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + 'T00:00:00Z')) && addDays(s, 0) === s;\n}\nfunction ids(value, exact) {\n  const list = [...new Set(String(value || '').split(',').map(s => s.trim()).filter(Boolean))];\n  if (!list.length || list.some(s => !/^\\d+$/.test(s))) throw new Error('Enter numeric IDs separated by commas in Settings.');\n  if (exact && list.length !== exact) throw new Error('Enter exactly ' + exact + ' different IDs in Settings.');\n  if (list.length > 10) throw new Error('Enter no more than 10 IDs in Settings.');\n  return list;\n}\nfunction integer(name, min, max) {\n  const n = Number(cfg[name]);\n  if (!Number.isInteger(n) || n < min || n > max) throw new Error(name + ' must be a whole number from ' + min + ' to ' + max + '.');\n  return n;\n}\nfunction stay() {\n  const adults = integer('adults', 1, 10);\n  const currency = String(cfg.currency || '').trim().toUpperCase();\n  if (!/^[A-Z]{3}$/.test(currency)) throw new Error('Currency must be a three-letter code such as EUR.');\n  let checkIn = String(cfg.check_in || '').trim();\n  let checkOut = String(cfg.check_out || '').trim();\n  if (checkIn || checkOut) {\n    if (!validDate(checkIn) || !validDate(checkOut) || checkIn < today || checkOut <= checkIn)\n      throw new Error('Enter both a current or future check_in and a later check_out as YYYY-MM-DD, or leave both blank.');\n  } else {\n    checkIn = addDays(today, integer('days_ahead', 1, 180));\n    checkOut = addDays(checkIn, integer('nights', 1, 28));\n  }\n  return { checkIn, checkOut, adults, currency, nights: Math.round((Date.parse(checkOut) - Date.parse(checkIn)) / DAY) };\n}\n\nconst requests = $('Prepare requests').all().map(i => i.json);\nconst responses = $input.all();\nif (requests.length !== responses.length) throw new Error('The number of StayAPI responses does not match the number of requests.');\nfunction responseFor(index) {\n  const item = responses[index] ? responses[index].json : {};\n  // The StayAPI community node returns the response body directly. With On Error set to\n  // Continue, a failed request returns one item {error: \"<StayAPI error title>\"}.\n  if (item && typeof item === 'object' && item.statusCode === undefined) {\n    if (item.error !== undefined && item.success !== true)\n      return { ok: false, error: typeof item.error === 'string' ? item.error : 'StayAPI request failed' };\n    if (item.success !== false && Object.keys(item).length) return { ok: true, body: item };\n    return { ok: false, error: 'Network or request error' };\n  }\n  const status = Number(item.statusCode || 0);\n  let body = item.body;\n  if (typeof body === 'string') {\n    try { body = JSON.parse(body); } catch (e) { body = null; }\n  }\n  if (status >= 200 && status < 300 && body && typeof body === 'object' && body.success !== false)\n    return { ok: true, body };\n  const detail = status ? 'HTTP ' + status : 'Network or request error';\n  return { ok: false, error: detail };\n}\nconst numeric = v => (typeof v === 'number' && Number.isFinite(v)) ? v : null;\nconst round = v => Math.round(v * 100) / 100;\nconst esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n\nconst state = $getWorkflowStaticData('global');\nconst previous = state.hotelPrices || {};\nconst next = {};\nconst lines = [];\nrequests.forEach((r, i) => {\n  const res = responseFor(i);\n  const key = [r.id, r.context.currency, r.context.adults, r.context.nights,\n               String(cfg.check_in || 'rolling'), String(cfg.check_out || 'rolling')].join(':');\n  const old = previous[key];\n  if (old) next[key] = old;\n  const data = res.ok ? res.body.data : null;\n  if (!data) {\n    lines.push('Hotel ' + esc(r.id) + ': could not retrieve prices (' + esc(res.error || 'unexpected response') + '). Previous values kept.');\n    return;\n  }\n  const p = data.pricing_summary || {};\n  const nightly = numeric(p.price_per_night_value);\n  const name = esc((data.hotel && data.hotel.name) || ('Hotel ' + r.id));\n  let status;\n  if (data.is_soldout === true) status = 'sold out';\n  else if (nightly !== null && nightly > 0) status = 'available';\n  else {\n    lines.push(name + ': no usable price returned. Previous values kept.');\n    return;\n  }\n  const currency = p.currency || r.context.currency;\n  if (status === 'available' && currency !== r.context.currency) {\n    lines.push(name + ': returned currency ' + esc(currency) + ' differs from ' + esc(r.context.currency) + '. Previous values kept.');\n    return;\n  }\n  const current = {status, nightly: status === 'available' ? nightly : null, checkIn:r.context.checkIn, checkOut:r.context.checkOut};\n  const price = status === 'sold out' ? 'sold out' : currency + ' ' + nightly.toFixed(2) + ' per night';\n  if (!old) {\n    next[key] = current;\n    lines.push(name + ': initial price check, ' + price + '.');\n  } else if (old.status !== status) {\n    next[key] = current;\n    lines.push(name + ': changed from ' + old.status + ' to ' + price + '.');\n  } else if (status === 'available') {\n    const change = (nightly - old.nightly) / old.nightly * 100;\n    const threshold = Number(cfg.change_percent);\n    if (change !== 0 && Math.abs(change) >= threshold) {\n      next[key] = current;\n      lines.push(name + ': ' + price + ' (' + (change > 0 ? '+' : '') + change.toFixed(1) + '% from ' +\n        currency + ' ' + old.nightly.toFixed(2) + ', previously checked for ' + old.checkIn + ' to ' + old.checkOut + ').');\n    }\n  }\n});\nstate.hotelPrices = next;\nif (!lines.length) return [];\nconst s = requests[0].context;\nreturn [{json:{message:'Competitor hotel prices for ' + s.checkIn + ' to ' + s.checkOut +\n  ' (' + s.adults + ' adults, 1 room)\\n' + lines.join('\\n') + '\\nPrices come from Booking.com via StayAPI and may exclude taxes.'}}];"
+      },
+      "id": "101aef76-b8df-52d0-aeab-f8d9bf3e181b",
+      "name": "Compare with previous prices",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "accessToken",
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#hotel-pricing"
+        },
+        "messageType": "text",
+        "text": "={{ $json.message }}",
+        "otherOptions": {}
+      },
+      "id": "1243315c-6be2-512e-95fd-dd54169e8531",
+      "name": "Send alert to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        1200,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "content": "# Monitor competitor hotel prices on Booking.com with daily Slack alerts (StayAPI)\nFor hotel revenue managers. Once a day, this workflow checks five Booking.com hotels with StayAPI and sends one Slack message when prices or availability change.\n\nThe first production run sends an initial snapshot. Later runs compare the lowest nightly price with the last reported price. By default, a change of 5% or more triggers an alert. Small changes accumulate against that last reported price.\n\n## Values in Settings\n- `hotel_ids`: five different numeric Booking.com hotel IDs, separated by commas. Find IDs with StayAPI Booking.com hotel search.\n- `check_in`, `check_out`: fixed stay dates in YYYY-MM-DD. Use fixed dates to compare the same stay every day. Leave both blank to check a rolling stay, starting `days_ahead` days from today and lasting `nights` nights. Rolling checks can compare different dates.\n- `adults`, `currency`: occupancy and currency.\n- `change_percent`: minimum percentage change to report.\n\nConnect Slack with an access token and select your channel. Invite the Slack app to that channel.\n\n## Usage and limits\nFive StayAPI requests per run. Workflow memory persists only in successful production executions, not manual test runs. If Slack delivery fails, the alert may not repeat until another change occurs. Failed StayAPI requests are reported and do not overwrite saved prices.\n\n## StayAPI node\nThis workflow uses the verified StayAPI community node from the package `n8n-nodes-stayapi`, tested with version `0.1.2`. The node is available on n8n Cloud and on self-hosted n8n. To install it on self-hosted n8n, follow the [community node installation guide](https://docs.n8n.io/integrations/community-nodes/installation/) and install `n8n-nodes-stayapi`.\n\n## Setup\n1. Create a **StayAPI API** credential in n8n and paste your StayAPI key into **API Key**. Get a key at https://stayapi.com/user. Select this credential in every StayAPI node.\n2. Edit **Settings** and replace the placeholder values.\n3. Connect the destination account and select the destination in the final nodes.\n4. Run manually to check the result, then activate the workflow for scheduled runs.\n\nSchedules and all date calculations use UTC.\n\nStayAPI requests use credits. See https://stayapi.com/docs and https://stayapi.com/pricing.\n",
+        "width": 620,
+        "height": 1000,
+        "color": 4
+      },
+      "id": "27f9fa96-6725-58aa-8794-b964d0328706",
+      "name": "Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -700,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Configure, fetch and deliver\nEdit **Settings** to choose properties. The StayAPI nodes (`n8n-nodes-stayapi` 0.1.2) fetch the data, and **On Error** is set to **Continue** so a failed request is reported instead of being treated as a sold-out property or an empty review list.",
+        "width": 1500,
+        "height": 300,
+        "color": 7
+      },
+      "id": "7ab214f6-8241-52f2-9925-c158f6e0a414",
+      "name": "Fetch and process",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -560
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Every day at 08:00": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run manually": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Prepare requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare requests": {
+      "main": [
+        [
+          {
+            "node": "Get Booking.com prices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Booking.com prices": {
+      "main": [
+        [
+          {
+            "node": "Compare with previous prices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compare with previous prices": {
+      "main": [
+        [
+          {
+            "node": "Send alert to Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC"
+  }
+}

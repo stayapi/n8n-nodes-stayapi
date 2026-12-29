@@ -1,0 +1,467 @@
+{
+  "name": "Send weekly hotel review and reputation reports across Booking.com, Tripadvisor & Google Hotels via Gmail",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 9,
+              "weeksInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "3db80508-7c9c-5886-8ea8-7df6eed2fd59",
+      "name": "Every Monday at 09:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "58934ae3-500b-5069-a5d2-385fd2c19448",
+      "name": "Run manually",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "4ce5e92f-e60b-5164-83ca-20fbd4c717f9",
+              "name": "hotel_name",
+              "value": "YOUR_HOTEL_NAME",
+              "type": "string"
+            },
+            {
+              "id": "ee998562-a36c-5794-84f6-c8765766fcd4",
+              "name": "booking_hotel_id",
+              "value": "YOUR_BOOKING_HOTEL_ID",
+              "type": "string"
+            },
+            {
+              "id": "570f99ba-af44-5a83-bbab-5d559d9f85ea",
+              "name": "tripadvisor_location_id",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "54f076e7-0569-5aba-9458-4412e4d07b54",
+              "name": "google_query",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "6689c347-5768-541e-a8da-8cb02f72827a",
+              "name": "report_recipient",
+              "value": "you@example.com",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e164add6-fbf2-5499-8202-83420cb44b03",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const cfg = $('Settings').first().json;\nconst DAY = 86400000;\nconst now = new Date();\nconst today = now.toISOString().slice(0, 10);\nfunction addDays(date, n) {\n  return new Date(Date.parse(date + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);\n}\nfunction validDate(s) {\n  return /^\\d{4}-\\d{2}-\\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + 'T00:00:00Z')) && addDays(s, 0) === s;\n}\nfunction ids(value, exact) {\n  const list = [...new Set(String(value || '').split(',').map(s => s.trim()).filter(Boolean))];\n  if (!list.length || list.some(s => !/^\\d+$/.test(s))) throw new Error('Enter numeric IDs separated by commas in Settings.');\n  if (exact && list.length !== exact) throw new Error('Enter exactly ' + exact + ' different IDs in Settings.');\n  if (list.length > 10) throw new Error('Enter no more than 10 IDs in Settings.');\n  return list;\n}\nfunction integer(name, min, max) {\n  const n = Number(cfg[name]);\n  if (!Number.isInteger(n) || n < min || n > max) throw new Error(name + ' must be a whole number from ' + min + ' to ' + max + '.');\n  return n;\n}\nfunction stay() {\n  const adults = integer('adults', 1, 10);\n  const currency = String(cfg.currency || '').trim().toUpperCase();\n  if (!/^[A-Z]{3}$/.test(currency)) throw new Error('Currency must be a three-letter code such as EUR.');\n  let checkIn = String(cfg.check_in || '').trim();\n  let checkOut = String(cfg.check_out || '').trim();\n  if (checkIn || checkOut) {\n    if (!validDate(checkIn) || !validDate(checkOut) || checkIn < today || checkOut <= checkIn)\n      throw new Error('Enter both a current or future check_in and a later check_out as YYYY-MM-DD, or leave both blank.');\n  } else {\n    checkIn = addDays(today, integer('days_ahead', 1, 180));\n    checkOut = addDays(checkIn, integer('nights', 1, 28));\n  }\n  return { checkIn, checkOut, adults, currency, nights: Math.round((Date.parse(checkOut) - Date.parse(checkIn)) / DAY) };\n}\n\n\nconst recipient=String(cfg.report_recipient || '').trim();\nif(!/^[^\\s@,;]+@[^\\s@,;]+\\.[^\\s@,;]+$/.test(recipient) || recipient==='you@example.com') throw new Error('Enter the report recipient email in Settings.');\nif(!String(cfg.hotel_name || '').trim() || cfg.hotel_name==='YOUR_HOTEL_NAME') throw new Error('Enter hotel_name in Settings.');\nconst out = [];\nfor (const [field, source] of [['booking_hotel_id','Booking.com'],['tripadvisor_location_id','TripAdvisor'],['google_query','Google']]) {\n  const value = String(cfg[field] || '').trim();\n  if (!value) continue;\n  if (value.includes('YOUR_')) throw new Error('Replace or clear ' + field + ' in Settings.');\n  if (source !== 'Google' && !/^\\d+$/.test(value)) throw new Error(field + ' must be a numeric ID.');\n  let url, query;\n  if (source === 'Booking.com') {\n    url = 'https://api.stayapi.com/v1/booking/hotel/reviews';\n    query = {hotel_id:value,page:1,per_page:25,sort:'recent_desc'};\n  } else if (source === 'TripAdvisor') {\n    url = 'https://api.stayapi.com/v1/tripadvisor/hotel/reviews/' + value;\n    query = {page:1,per_page:20,language:'all'};\n  } else {\n    url = 'https://api.stayapi.com/v1/google_reviews/search-and-review';\n    query = {query:value,sort_by:'newest',hl:'en'};\n  }\n  out.push({json:{source,property:value,url,query}});\n}\nif (!out.length) throw new Error('Configure at least one review source in Settings.');\nreturn out;"
+      },
+      "id": "6b475046-0fe1-58cf-8a92-651479a33860",
+      "name": "Prepare requests",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "93b8d23c-f586-5107-b95c-7445218bb620",
+                    "leftValue": "={{ $json.source }}",
+                    "rightValue": "Booking.com",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Booking.com"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "50547a71-1f82-599d-b2fe-218e692c0f27",
+                    "leftValue": "={{ $json.source }}",
+                    "rightValue": "TripAdvisor",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "TripAdvisor"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "280d9f26-0a17-5c8e-ae99-a391a5aff93b",
+                    "leftValue": "={{ $json.source }}",
+                    "rightValue": "Google",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Google"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c6971051-4a76-5141-863e-ac9b9bddab67",
+      "name": "Route by review source",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "booking",
+        "operation": "getReviews",
+        "hotelId": "={{ $json.property }}",
+        "options": {
+          "page": 1,
+          "perPage": 25,
+          "sort": "recent_desc"
+        }
+      },
+      "id": "a62a60c6-e7c0-5c6b-9766-ddfcf118d437",
+      "name": "Get Booking.com reviews",
+      "type": "n8n-nodes-stayapi.stayapi",
+      "typeVersion": 1,
+      "position": [
+        960,
+        -200
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "resource": "tripadvisor",
+        "operation": "getReviews",
+        "locationId": "={{ $json.property }}",
+        "options": {
+          "page": 1,
+          "perPage": 20,
+          "language": "all"
+        }
+      },
+      "id": "e8676b56-4a2b-571d-954b-699e4802a249",
+      "name": "Get TripAdvisor reviews",
+      "type": "n8n-nodes-stayapi.stayapi",
+      "typeVersion": 1,
+      "position": [
+        960,
+        0
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "resource": "googleReviews",
+        "operation": "searchAndReview",
+        "query": "={{ $json.property }}",
+        "options": {
+          "sortBy": "newest",
+          "language": "en"
+        }
+      },
+      "id": "450893fa-74e2-51a7-a628-164cfa24128a",
+      "name": "Get Google reviews",
+      "type": "n8n-nodes-stayapi.stayapi",
+      "typeVersion": 1,
+      "position": [
+        960,
+        200
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "numberInputs": 3
+      },
+      "id": "b3cdda1b-4d14-5510-94ad-5fb1582ef2ae",
+      "name": "Get recent reviews",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        1200,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const cfg = $('Settings').first().json;\nconst DAY = 86400000;\nconst now = new Date();\nconst today = now.toISOString().slice(0, 10);\nfunction addDays(date, n) {\n  return new Date(Date.parse(date + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);\n}\nfunction validDate(s) {\n  return /^\\d{4}-\\d{2}-\\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + 'T00:00:00Z')) && addDays(s, 0) === s;\n}\nfunction ids(value, exact) {\n  const list = [...new Set(String(value || '').split(',').map(s => s.trim()).filter(Boolean))];\n  if (!list.length || list.some(s => !/^\\d+$/.test(s))) throw new Error('Enter numeric IDs separated by commas in Settings.');\n  if (exact && list.length !== exact) throw new Error('Enter exactly ' + exact + ' different IDs in Settings.');\n  if (list.length > 10) throw new Error('Enter no more than 10 IDs in Settings.');\n  return list;\n}\nfunction integer(name, min, max) {\n  const n = Number(cfg[name]);\n  if (!Number.isInteger(n) || n < min || n > max) throw new Error(name + ' must be a whole number from ' + min + ' to ' + max + '.');\n  return n;\n}\nfunction stay() {\n  const adults = integer('adults', 1, 10);\n  const currency = String(cfg.currency || '').trim().toUpperCase();\n  if (!/^[A-Z]{3}$/.test(currency)) throw new Error('Currency must be a three-letter code such as EUR.');\n  let checkIn = String(cfg.check_in || '').trim();\n  let checkOut = String(cfg.check_out || '').trim();\n  if (checkIn || checkOut) {\n    if (!validDate(checkIn) || !validDate(checkOut) || checkIn < today || checkOut <= checkIn)\n      throw new Error('Enter both a current or future check_in and a later check_out as YYYY-MM-DD, or leave both blank.');\n  } else {\n    checkIn = addDays(today, integer('days_ahead', 1, 180));\n    checkOut = addDays(checkIn, integer('nights', 1, 28));\n  }\n  return { checkIn, checkOut, adults, currency, nights: Math.round((Date.parse(checkOut) - Date.parse(checkIn)) / DAY) };\n}\n\nconst requests = $('Prepare requests').all().map(i => i.json);\nconst responses = $input.all();\nif (requests.length !== responses.length) throw new Error('The number of StayAPI responses does not match the number of requests.');\nfunction responseFor(index) {\n  const item = responses[index] ? responses[index].json : {};\n  // The StayAPI community node returns the response body directly. With On Error set to\n  // Continue, a failed request returns one item {error: \"<StayAPI error title>\"}.\n  if (item && typeof item === 'object' && item.statusCode === undefined) {\n    if (item.error !== undefined && item.success !== true)\n      return { ok: false, error: typeof item.error === 'string' ? item.error : 'StayAPI request failed' };\n    if (item.success !== false && Object.keys(item).length) return { ok: true, body: item };\n    return { ok: false, error: 'Network or request error' };\n  }\n  const status = Number(item.statusCode || 0);\n  let body = item.body;\n  if (typeof body === 'string') {\n    try { body = JSON.parse(body); } catch (e) { body = null; }\n  }\n  if (status >= 200 && status < 300 && body && typeof body === 'object' && body.success !== false)\n    return { ok: true, body };\n  const detail = status ? 'HTTP ' + status : 'Network or request error';\n  return { ok: false, error: detail };\n}\nconst numeric = v => (typeof v === 'number' && Number.isFinite(v)) ? v : null;\nconst round = v => Math.round(v * 100) / 100;\nconst esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n\nconst reviews = [];\nconst errors = [];\nconst coverage = [];\nrequests.forEach((r, i) => {\n  const res = responseFor(i);\n  if (!res.ok) {\n    errors.push(r.source + ': ' + res.error);\n    coverage.push({source:r.source, ok:false, count:0, more:false});\n    return;\n  }\n  const b = res.body;\n  const list = r.source === 'Booking.com' ? (b.data && b.data.reviews) : b.reviews;\n  if (!Array.isArray(list)) {\n    errors.push(r.source + ': unexpected response');\n    coverage.push({source:r.source, ok:false, count:0, more:false});\n    return;\n  }\n  const more = r.source === 'Booking.com' ? Boolean(b.data.pagination && b.data.pagination.has_next_page) :\n               r.source === 'TripAdvisor' ? Boolean(b.pagination && b.pagination.has_next) : Boolean(b.has_more);\n  coverage.push({source:r.source, ok:true, count:list.length, more});\n  for (const v of list) {\n    let id, date, rating, scale, title, text, url = '';\n    if (r.source === 'Booking.com') {\n      id=v.id; date=v.reviewed_date; rating=numeric(v.score); scale=10;\n      const content=v.review || {};\n      title=content.title || '';\n      text=[content.positive ? 'Positive: ' + content.positive : '', content.negative ? 'Negative: ' + content.negative : ''].filter(Boolean).join('\\n');\n    } else if (r.source === 'TripAdvisor') {\n      id=v.id; date=v.published_date || v.created_date; rating=numeric(v.rating); scale=5;\n      title=v.title || ''; text=v.text || ''; url=v.review_url || '';\n    } else {\n      id=v.review_id; date=v.iso_date; rating=numeric(v.rating); scale=5;\n      title=''; text=String(v.text || '').replace(/<br\\s*\\/?>/gi, '\\n');\n    }\n    if (id === undefined || id === null || id === '') {\n      errors.push(r.source + ': a review had no ID and was skipped');\n      continue;\n    }\n    const slug = {'Booking.com':'booking','TripAdvisor':'tripadvisor','Google':'google'}[r.source];\n    const property = r.source === 'Google' ? String(b.place_id || b.data_id || r.property) : r.property;\n    reviews.push({\n      id: slug + ':' + property + ':' + String(id),\n      source:r.source,\n      property: r.source === 'Google' ? String(b.place_name || r.property) : r.property,\n      date: /^\\d{4}-\\d{2}-\\d{2}/.test(String(date || '')) ? String(date).slice(0,10) : '',\n      rating: rating === null ? '' : rating,\n      rating_scale:scale,\n      priority: rating !== null && rating / scale <= 0.4 ? 'Needs attention' : 'Normal',\n      title:String(title), text:String(text), review_url:String(url)\n    });\n  }\n});\nconst unique = [...new Map(reviews.map(r => [r.id,r])).values()];\n\nif(coverage.every(c=>!c.ok)) throw new Error('No review source could be retrieved. '+errors.join('; '));\nconst start=addDays(today,-7);\nconst end=addDays(today,-1);\nconst recent=unique.filter(r=>r.date && r.date>=start && r.date<=end);\nconst escHtml=v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;').replace(/'/g,'&#39;');\nlet html='<h2>'+escHtml(cfg.hotel_name)+': weekly reputation report</h2><p>Reviews dated '+start+' to '+end+' (UTC).</p>';\nhtml+='<table border=\"1\" cellpadding=\"6\" style=\"border-collapse:collapse\"><tr><th>Platform</th><th>Reviews in this sample</th><th>Average rating</th><th>Low ratings</th></tr>';\nfor(const c of coverage){\n const rs=recent.filter(r=>r.source===c.source);\n const rated=rs.filter(r=>typeof r.rating==='number');\n const avg=rated.length?(rated.reduce((a,r)=>a+r.rating,0)/rated.length).toFixed(1)+' / '+rated[0].rating_scale:'No ratings';\n const low=rs.filter(r=>r.priority==='Needs attention').length;\n html+='<tr><td>'+escHtml(c.source)+'</td><td>'+(c.ok?rs.length:'Unavailable')+'</td><td>'+(c.ok?avg:'Unavailable')+'</td><td>'+(c.ok?low:'Unavailable')+'</td></tr>';\n}\nhtml+='</table><h3>Reviews needing attention</h3>';\nconst low=recent.filter(r=>r.priority==='Needs attention').sort((a,b)=>(a.rating/a.rating_scale)-(b.rating/b.rating_scale));\nif(!low.length) html+='<p>No low-rated reviews were found in the retrieved sample.</p>';\nelse{\n html+='<ul>';\n for(const r of low) html+='<li><strong>'+escHtml(r.source)+', '+escHtml(r.date)+': '+r.rating+' / '+r.rating_scale+'</strong><br>'+escHtml([r.title,r.text].filter(Boolean).join(' ') || 'Rating without written feedback').slice(0,2000).replace(/\\r?\\n/g,'<br>')+'</li>';\n html+='</ul>';\n}\nif(errors.length) html+='<h3>Incomplete data</h3><p>'+escHtml(errors.join('; '))+'</p>';\nconst undated=unique.filter(r=>!r.date).length;\nhtml+='<p>This report covers only the first page of reviews retrieved from each platform. It is a sample, not a complete count of all reviews.</p>';\nif(undated) html+='<p>'+undated+' retrieved reviews had no usable date and were excluded.</p>';\nreturn [{json:{recipient:cfg.report_recipient,subject:String(cfg.hotel_name).replace(/[\\r\\n]+/g,' ')+': weekly reputation report, '+start+' to '+end,html}}];"
+      },
+      "id": "cf9bd960-acae-58b0-97a5-13523bb8f5c8",
+      "name": "Build weekly report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $json.recipient }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "199fc233-b775-5d7d-9007-593aa3199554",
+      "name": "Email weekly report",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1680,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "content": "# Send weekly hotel review and reputation reports across Booking.com, Tripadvisor & Google Hotels via Gmail\nFor hotel managers. Every Monday at 09:00 UTC, this workflow retrieves recent reviews from Booking.com, TripAdvisor and Google through StayAPI and emails a summary of the previous seven calendar days. Ratings remain on each platform's own scale. Low-rated reviews are listed so the team can follow up.\n\n## Values in Settings\n- `hotel_name`: name shown in the report.\n- `booking_hotel_id`: numeric Booking.com hotel ID.\n- `tripadvisor_location_id`: number after `-d` in the TripAdvisor hotel URL.\n- `google_query`: hotel name and city. Confirm the matching Google property before relying on the report.\n- Fill in at least one review source and leave unused sources blank.\n- `report_recipient`: one email address that receives the report.\n\nConnect Gmail OAuth2 in **Email weekly report**. Every manual run also sends an email and repeated runs send another email.\n\n## Usage and limits\nOne StayAPI request per configured source per run. Only the first page from each platform is analyzed, so busy hotels may have more reviews than this report contains. If one platform fails, the email identifies the missing source. If all platforms fail, the workflow stops without sending an email.\n\n## StayAPI node\nThis workflow uses the verified StayAPI community node from the package `n8n-nodes-stayapi`, tested with version `0.1.2`. The node is available on n8n Cloud and on self-hosted n8n. To install it on self-hosted n8n, follow the [community node installation guide](https://docs.n8n.io/integrations/community-nodes/installation/) and install `n8n-nodes-stayapi`.\n\n## Setup\n1. Create a **StayAPI API** credential in n8n and paste your StayAPI key into **API Key**. Get a key at https://stayapi.com/user. Select this credential in every StayAPI node.\n2. Edit **Settings** and replace the placeholder values.\n3. Connect the destination account and select the destination in the final nodes.\n4. Run manually to check the result, then activate the workflow for scheduled runs.\n\nSchedules and all date calculations use UTC.\n\nStayAPI requests use credits. See https://stayapi.com/docs and https://stayapi.com/pricing.\n",
+        "width": 620,
+        "height": 1000,
+        "color": 4
+      },
+      "id": "39052a09-1530-5472-97fc-7c486748e733",
+      "name": "Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -700,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Configure, fetch and deliver\nEdit **Settings** to choose properties. The StayAPI nodes (`n8n-nodes-stayapi` 0.1.2) fetch the data, and **On Error** is set to **Continue** so a failed request is reported instead of being treated as a sold-out property or an empty review list.",
+        "width": 1980,
+        "height": 300,
+        "color": 7
+      },
+      "id": "201a527a-3e7c-5aec-9b4f-977692f50577",
+      "name": "Fetch and process",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -560
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Every Monday at 09:00": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run manually": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Prepare requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare requests": {
+      "main": [
+        [
+          {
+            "node": "Route by review source",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by review source": {
+      "main": [
+        [
+          {
+            "node": "Get Booking.com reviews",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get TripAdvisor reviews",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get Google reviews",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Booking.com reviews": {
+      "main": [
+        [
+          {
+            "node": "Get recent reviews",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get TripAdvisor reviews": {
+      "main": [
+        [
+          {
+            "node": "Get recent reviews",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Get Google reviews": {
+      "main": [
+        [
+          {
+            "node": "Get recent reviews",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Get recent reviews": {
+      "main": [
+        [
+          {
+            "node": "Build weekly report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build weekly report": {
+      "main": [
+        [
+          {
+            "node": "Email weekly report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC"
+  }
+}
